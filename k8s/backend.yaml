@@ -1,0 +1,145 @@
+# ============================================================
+# PART 1: ConfigMap
+# Non-sensitive configuration. Think of it as environment
+# variables stored in K8s — not secrets, just config.
+# If you need to change a config value, you update the
+# ConfigMap without touching the app code or Dockerfile.
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+data:
+  # The database name is not sensitive — ConfigMap is fine here
+  MONGO_DB_NAME: taskflow
+  # Port the Node.js app listens on
+  PORT: "3000"
+
+---
+# ============================================================
+# PART 2: Secret (for the backend)
+# The full MongoDB connection string contains the password.
+# So it goes in a Secret, not a ConfigMap.
+#
+# Connection string breakdown:
+# mongodb://  taskflow  :  taskflow  @mongo-service:27017/taskflow?authSource=admin
+#             ^^^^^^^^     ^^^^^^^^   ^^^^^^^^^^^^
+#             username     password   Service DNS name (not an IP!)
+#
+# Base64 of the full string:
+# echo -n "mongodb://taskflow:taskflow@mongo-service:27017/taskflow?authSource=admin" | base64
+# ============================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backend-secret
+type: Opaque
+data:
+  MONGO_URL: bW9uZ29kYjovL3Rhc2tmbG93OnRhc2tmbG93QG1vbmdvLXNlcnZpY2U6MjcwMTcvdGFza2Zsb3c/YXV0aFNvdXJjZT1hZG1pbg==
+
+---
+# ============================================================
+# PART 3: Deployment
+# Manages stateless pods. If a pod crashes, Deployment
+# replaces it automatically. If you want 3 copies of your
+# API running, you just change replicas: 3.
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend            # Deployment manages pods with this label
+
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: taskflow-backend:latest  # We'll build this image next
+
+          # IMPORTANT: tells K8s not to pull from Docker Hub.
+          # Use the image we build locally inside minikube.
+          imagePullPolicy: Never
+
+          ports:
+            - containerPort: 3000
+
+          # Mix of ConfigMap and Secret values injected as env vars.
+          # The app just reads process.env.MONGO_URL — it has
+          # no idea whether the value came from a Secret or ConfigMap.
+          env:
+            - name: MONGO_URL
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: MONGO_URL
+
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: backend-config
+                  key: PORT
+
+          # --------------------------------------------------------
+          # Liveness Probe: "Is this container alive?"
+          # K8s calls GET /health every 10 seconds.
+          # If it fails 3 times in a row → kill and restart the pod.
+          # Without this, a hung Node process (not crashed, just frozen)
+          # would sit there forever serving nothing.
+          # --------------------------------------------------------
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15   # Wait 15s before first check (app needs time to start)
+            periodSeconds: 10         # Check every 10 seconds
+            failureThreshold: 3       # Restart after 3 consecutive failures
+
+          # --------------------------------------------------------
+          # Readiness Probe: "Is this container ready for traffic?"
+          # Similar to liveness but different purpose.
+          # If this fails → pod is removed from Service load balancer.
+          # Traffic stops going to it, but it's NOT restarted.
+          # Useful when the app is starting up or temporarily busy.
+          # --------------------------------------------------------
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 3
+
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "300m"
+
+---
+# ============================================================
+# PART 4: Service (ClusterIP)
+# Gives the backend pods a stable internal IP and DNS name.
+# ClusterIP = only reachable inside the cluster.
+# The frontend and Ingress will talk to this Service,
+# never directly to a pod IP (pod IPs change on every restart).
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+spec:
+  type: ClusterIP             # Internal only — not exposed to outside world
+  selector:
+    app: backend              # Routes traffic to pods labelled app: backend
+  ports:
+    - port: 3000              # Port the Service listens on
+      targetPort: 3000        # Port on the pod to forward to

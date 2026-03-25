@@ -1,0 +1,22 @@
+# Production overrides — only what changes
+replicaCount:
+  backend: 3
+  frontend: 2
+
+mongo:
+  storage: 10Gi
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 500m
+    limits:
+      memory: 1Gi
+      cpu: 1000m
+
+hpa:
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 60
+
+ingress:
+  host: taskflow.com

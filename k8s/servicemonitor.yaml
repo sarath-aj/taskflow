@@ -1,0 +1,29 @@
+# ============================================================
+# ServiceMonitor
+# This is how kube-prometheus-stack discovers your app.
+# Prometheus operator watches for ServiceMonitor objects
+# and automatically adds them as scrape targets.
+# No need to edit any Prometheus config files manually.
+# ============================================================
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: taskflow-backend
+  namespace: monitoring      # Must be in monitoring namespace
+  labels:
+    release: prometheus      # Must match the helm release name
+spec:
+  # Which namespace to look for the Service in
+  namespaceSelector:
+    matchNames:
+      - default
+
+  # Which Service to scrape — matches by label
+  selector:
+    matchLabels:
+      app: taskflow-backend
+
+  endpoints:
+    - port: "3000"           # Port name or number
+      path: /metrics         # Our metrics endpoint
+      interval: 15s          # Scrape every 15 seconds

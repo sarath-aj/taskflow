@@ -1,0 +1,50 @@
+# ============================================================
+# Ingress — The front door of your entire application.
+#
+# Without Ingress, you'd need a separate LoadBalancer Service
+# for every single app you deploy — expensive and messy.
+#
+# With Ingress, ONE entry point handles all routing rules.
+# The Ingress Controller (nginx-based, enabled earlier via
+# minikube addons) reads these rules and routes accordingly.
+#
+# Think of it like a reverse proxy (similar to nginx.conf)
+# but defined as K8s YAML instead.
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: taskflow-ingress
+  annotations:
+    # Tells K8s to use the nginx Ingress Controller
+    kubernetes.io/ingress.class: "nginx"
+
+    # When someone hits /api/tasks, strip the /api prefix
+    # before forwarding to the backend service.
+    # Backend expects /tasks, not /api/tasks.
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+
+spec:
+  rules:
+    - host: taskflow.local      # The hostname we'll use to access the app
+      http:
+        paths:
+          # Rule 1: anything starting with /api goes to backend
+          # The regex (/api)(/|$)(.*) captures the path after /api
+          # and $2 in rewrite-target passes it through
+          - path: /api(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: backend-service
+                port:
+                  number: 3000
+
+          # Rule 2: everything else goes to frontend
+          - path: /()(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: frontend-service
+                port:
+                  number: 80

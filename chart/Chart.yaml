@@ -1,0 +1,6 @@
+apiVersion: v2
+name: taskflow
+description: A full stack task manager app
+type: application
+version: 0.1.0      # Chart version — bump this when chart changes
+appVersion: "1.0.0" # App version — bump this when app code changes

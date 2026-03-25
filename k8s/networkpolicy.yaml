@@ -1,0 +1,101 @@
+# ============================================================
+# POLICY 1: MongoDB lockdown
+# Default deny ALL ingress to mongo.
+# Then explicitly allow ONLY the backend pod.
+#
+# How pod selection works:
+#   podSelector — which pods this policy applies TO
+#   ingress.from.podSelector — which pods are allowed IN
+#
+# The label matching is key — this is why labels on your
+# pods matter. NetworkPolicy uses them as the firewall rule.
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mongo-lockdown
+  namespace: default
+spec:
+  # This policy applies to pods labelled app: taskflow-mongo
+  podSelector:
+    matchLabels:
+      app: taskflow-mongo
+
+  # We are defining INGRESS (incoming traffic) rules
+  policyTypes:
+    - Ingress
+
+  ingress:
+    # ONLY allow traffic from pods labelled app: taskflow-backend
+    - from:
+        - podSelector:
+            matchLabels:
+              app: taskflow-backend
+      ports:
+        - protocol: TCP
+          port: 27017
+
+  # No egress rules = mongo can still send responses out freely
+  # No other ingress rules = everything else is DENIED
+
+---
+# ============================================================
+# POLICY 2: Backend restrictions
+# Backend can receive traffic from frontend and ingress controller.
+# Backend cannot be reached from random pods.
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-lockdown
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: taskflow-backend
+  policyTypes:
+    - Ingress
+  ingress:
+    # Allow from frontend pods
+    - from:
+        - podSelector:
+            matchLabels:
+              app: taskflow-frontend
+      ports:
+        - protocol: TCP
+          port: 3000
+
+    # Allow from ingress controller (sits in ingress-nginx namespace)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 3000
+
+---
+# ============================================================
+# POLICY 3: Frontend restrictions
+# Frontend only accepts traffic from the ingress controller.
+# Direct pod-to-pod access to frontend is blocked.
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-lockdown
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: taskflow-frontend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 80

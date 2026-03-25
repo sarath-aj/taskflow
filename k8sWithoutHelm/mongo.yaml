@@ -1,0 +1,115 @@
+# ============================================================
+# PART 1: Secret
+# Stores sensitive values. Never put passwords in plain YAML.
+# K8s stores these base64-encoded (not encrypted — but kept
+# separate from your app config and never logged).
+# ============================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mongo-secret        # Other manifests reference this by name
+type: Opaque
+data:
+  # These are base64 encoded values.
+  # "taskflow" encoded = dGFza2Zsb3c=
+  # To encode your own: echo -n "yourvalue" | base64
+  mongo-root-username: dGFza2Zsb3c=
+  mongo-root-password: dGFza2Zsb3c=
+
+---
+# ============================================================
+# PART 2: StatefulSet
+# Like a Deployment, but each pod gets a stable identity
+# (mongo-0, mongo-1...) and its own persistent storage.
+# If mongo-0 crashes, K8s restarts it as mongo-0 again —
+# same name, same storage. A Deployment can't guarantee that.
+# ============================================================
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongo
+spec:
+  serviceName: mongo-service  # Links to the Headless Service below
+  replicas: 1                 # One MongoDB pod for now
+  selector:
+    matchLabels:
+      app: mongo              # Manages pods with this label
+
+  template:                   # This is the pod blueprint
+    metadata:
+      labels:
+        app: mongo
+    spec:
+      containers:
+        - name: mongo
+          image: mongo:4.4    # Official MongoDB image
+
+          ports:
+            - containerPort: 27017  # Default MongoDB port
+
+          # Read credentials from the Secret we defined above.
+          # The pod never sees the raw YAML — K8s injects these
+          # as environment variables at runtime.
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-secret        # Which Secret to read from
+                  key: mongo-root-username  # Which key inside that Secret
+
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-secret
+                  key: mongo-root-password
+
+          # Mount the persistent storage into the container.
+          # MongoDB stores its data in /data/db by default.
+          volumeMounts:
+            - name: mongo-storage    # Must match the name below
+              mountPath: /data/db    # Where MongoDB expects its data files
+
+          # Resource limits: prevent MongoDB from consuming
+          # all memory on your minikube node
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"       # 250m = 0.25 CPU cores
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+
+  # ============================================================
+  # volumeClaimTemplates is unique to StatefulSet.
+  # Unlike Deployment (where all pods share one volume),
+  # StatefulSet creates a separate PVC for EACH pod.
+  # mongo-0 gets its own PVC, mongo-1 gets its own, etc.
+  # ============================================================
+  volumeClaimTemplates:
+    - metadata:
+        name: mongo-storage     # Referenced in volumeMounts above
+      spec:
+        accessModes: ["ReadWriteOnce"]  # Only one pod can write at a time
+        resources:
+          requests:
+            storage: 256Mi        # Reserve 1GB of storage for MongoDB
+
+---
+# ============================================================
+# PART 3: Service (Headless)
+# A regular Service gives pods a random IP.
+# A Headless Service (clusterIP: None) gives each pod a
+# stable DNS name: mongo-0.mongo-service.default.svc.cluster.local
+# This is how StatefulSet pods find each other in a cluster.
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo-service
+spec:
+  clusterIP: None             # This is what makes it "headless"
+  selector:
+    app: mongo                # Routes to pods labelled app: mongo
+  ports:
+    - port: 27017
+      targetPort: 27017

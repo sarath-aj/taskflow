@@ -1,0 +1,141 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-backend-config
+data:
+  MONGO_DB_NAME: taskflow
+  PORT: {{ .Values.backend.port | quote }}
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-backend-secret
+type: Opaque
+data:
+  # Build the connection string dynamically from values
+  # tpl renders the string as a template first, then b64enc encodes it
+  MONGO_URL: {{ printf "mongodb://%s:%s@%s-mongo-service:27017/taskflow?authSource=admin" .Values.mongo.username .Values.mongo.password .Release.Name | b64enc }}
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-backend
+spec:
+  replicas: {{ .Values.replicaCount.backend }}
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-backend
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-backend
+    spec:
+      # Pod-level securityContext applies to ALL containers in the pod
+      securityContext:
+        # All containers in this pod run as group 1000
+        fsGroup: 1000
+        # Kernel-level restriction: prevent writing to /proc
+        seccompProfile:
+          type: RuntimeDefault
+      
+      containers:
+        - name: backend
+          image: {{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}
+          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.backend.port }}
+
+          # --------------------------------------------------------
+          # SecurityContext at CONTAINER level
+          # Controls security settings for this specific container.
+          # (There's also a pod-level securityContext for settings
+          # that apply to ALL containers in the pod)
+          # --------------------------------------------------------
+          securityContext:
+
+            # Run as user 1000 (non-root)
+            # Node.js official images create a "node" user at uid 1000
+            runAsUser: 1000
+            runAsGroup: 1000
+
+            # Refuse to start if the image would run as root
+            # Safety net in case the image changes
+            runAsNonRoot: true
+
+            # Cannot gain more privileges than parent process
+            # Prevents sudo, setuid binaries from escalating
+            allowPrivilegeEscalation: false
+
+            # Make the root filesystem read-only
+            # App cannot write to /etc, /bin, /app etc
+            # Forces you to be explicit about where writes are allowed
+            readOnlyRootFilesystem: true
+
+            # Drop ALL Linux capabilities, then add back only what's needed
+            # Capabilities are things like: bind to port <1024, raw sockets etc
+            # A Node.js API needs zero special capabilities
+            capabilities:
+              drop:
+                - ALL
+
+          # --------------------------------------------------------
+          # When readOnlyRootFilesystem: true, Node.js still needs
+          # to write to /tmp for temp files.
+          # emptyDir gives a writable temporary volume — lives only
+          # as long as the pod lives, not persistent.
+          # --------------------------------------------------------
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+
+          env:
+            - name: MONGO_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-backend-secret
+                  key: MONGO_URL
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Release.Name }}-backend-config
+                  key: PORT
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.backend.port }}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 5         # add this — default is 1s, too tight with 50m CPU
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.backend.port }}
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: {{ .Values.backend.resources.requests.memory }}
+              cpu: {{ .Values.backend.resources.requests.cpu }}
+            limits:
+              memory: {{ .Values.backend.resources.limits.memory }}
+              cpu: {{ .Values.backend.resources.limits.cpu }}
+
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-backend-service
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ .Release.Name }}-backend
+  ports:
+    - port: {{ .Values.backend.port }}
+      targetPort: {{ .Values.backend.port }}

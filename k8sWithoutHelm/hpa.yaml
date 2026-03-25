@@ -1,0 +1,40 @@
+# ============================================================
+# HorizontalPodAutoscaler
+#
+# Three numbers define the behaviour:
+#   minReplicas — never go below this (always at least 1 pod)
+#   maxReplicas — never go above this (cost/resource ceiling)
+#   targetCPUUtilizationPercentage — the trigger threshold
+#
+# How the math works:
+#   Your backend pod has a CPU request of 100m (from backend.yaml)
+#   targetCPUUtilizationPercentage: 50 means:
+#   "if the pod is using >50% of its 100m request (i.e. >50m),
+#    spin up another pod"
+#
+#   So at low traffic:  1 pod using 20m CPU → HPA does nothing
+#   At high traffic:    1 pod using 60m CPU → HPA adds a 2nd pod
+#   Very high traffic:  2 pods both at 60m  → HPA adds a 3rd pod
+#   Traffic drops:      pods sit idle        → HPA scales back down
+# ============================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: backend-hpa
+spec:
+  # What to scale — points to our backend Deployment
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: backend             # Must match the Deployment name exactly
+
+  minReplicas: 1              # Minimum pods even at zero traffic
+  maxReplicas: 5              # Maximum pods even under heavy load
+
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50  # Scale up when CPU > 50% of request

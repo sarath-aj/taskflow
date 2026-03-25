@@ -1,0 +1,74 @@
+# ============================================================
+# PART 1: ServiceAccount
+# This is the "identity" inside K8s.
+# Think of it like a user account but for K8s workloads and humans.
+# Every pod already has a default ServiceAccount — but we create
+# a specific one so permissions are explicit and isolated.
+# ============================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dev-user
+  namespace: default
+
+---
+# ============================================================
+# PART 2: Role
+# Defines WHAT is allowed. Roles are namespace-scoped —
+# this Role only works inside the "default" namespace.
+# (For cluster-wide permissions you'd use ClusterRole instead)
+#
+# Rules breakdown:
+#   apiGroups: which API group the resource belongs to
+#     "" means core group (pods, services, configmaps)
+#     "apps" means deployments, statefulsets, replicasets
+#   resources: which K8s objects
+#   verbs: what actions are allowed
+#     get, list, watch = read only
+#     create, update, patch, delete = write
+# ============================================================
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dev-readonly
+  namespace: default
+rules:
+  # Can view pods and their logs
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+
+  # Can view services and configmaps
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list"]
+
+  # Can view deployments and statefulsets
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "watch"]
+
+  # Notice: NO secrets access, NO delete verb anywhere
+  # dev-user literally cannot read secrets or delete anything
+
+---
+# ============================================================
+# PART 3: RoleBinding
+# Connects the ServiceAccount to the Role.
+# Without this, the Role exists but nobody has it.
+# subjects = who gets the role (can be multiple users/groups)
+# roleRef  = which role to assign
+# ============================================================
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dev-readonly-binding
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: dev-user             # Must match ServiceAccount name above
+    namespace: default
+roleRef:
+  kind: Role
+  name: dev-readonly           # Must match Role name above
+  apiGroup: rbac.authorization.k8s.io
